@@ -1,0 +1,53 @@
+# Fork-only check, not part of the upstream PR.
+# Runs locust/test/test_parser.py on windows-latest before and after the fix
+# and requires the new regression test to fail before and pass after.
+name: fork windows config-users check
+
+on:
+  push:
+    branches: [ci/fix-config-users-utf8]
+  workflow_dispatch:
+
+env:
+  BASE: 95cad0ba06979bcaacdcfd595d3bcc7c0567b601
+  FIXED_FILE: locust/argument_parser.py
+  NEW_TEST: test_config_users_json_file_is_utf8
+
+jobs:
+  check:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e . pytest "cryptography>=43.0.1,<51.0.0" "pyquery>=2.0.0,<3.0.0" "retry>=0.9.2,<1.0.0"
+          python -c "import locale, sys; print(sys.version); print(locale.getpreferredencoding(False))"
+      - name: Before fix (upstream code, new test expected to fail)
+        id: before
+        continue-on-error: true
+        shell: bash
+        run: |
+          git show "$BASE:$FIXED_FILE" > "$FIXED_FILE"
+          git diff --stat
+          python -m pytest locust/test/test_parser.py -p no:cacheprovider -v --junitxml=before.xml
+      - name: Restore fix
+        shell: bash
+        run: git checkout HEAD -- "$FIXED_FILE" && git status --short
+      - name: After fix
+        id: after
+        continue-on-error: true
+        run: python -m pytest locust/test/test_parser.py -p no:cacheprovider -v --junitxml=after.xml
+      - name: Compare before and after
+        shell: bash
+        run: python .github/fork-ci/compare_junit.py before.xml after.xml "$NEW_TEST"
+      - name: Lint
+        run: |
+          python -m pip install ruff==0.17.5
+          ruff check locust/argument_parser.py locust/test/test_parser.py
+          ruff format --check locust/argument_parser.py locust/test/test_parser.py
